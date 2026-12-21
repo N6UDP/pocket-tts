@@ -58,7 +58,7 @@ class JsonTokenizer:
         logger.info("Loading tokenizers json from %s", tokenizer_path)
         local_path = download_if_necessary(tokenizer_path)
         self.tokenizer = tokenizers.Tokenizer.from_file(str(local_path))
-        vocab_size = self.tokenizer.get_vocab_size()
+        vocab_size = len(self.tokenizer.get_vocab())
         assert nbins == vocab_size, (
             f"tokenizer has vocab size={vocab_size} but nbins={nbins} was specified"
         )

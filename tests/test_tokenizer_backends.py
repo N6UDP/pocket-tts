@@ -41,6 +41,25 @@ def test_json_matches_sentencepiece(text: str) -> None:
     assert js.decode(js.encode(text)) == sp.decode(sp.encode(text))
 
 
+def test_json_tokenizer_reads_vocab_size_without_get_vocab_size(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from types import SimpleNamespace
+
+    from pocket_tts.modules import text_conditioner
+
+    fake_tokenizer = SimpleNamespace(get_vocab=lambda: {str(index): index for index in range(2)})
+    monkeypatch.setattr(text_conditioner, "download_if_necessary", lambda path: path)
+    monkeypatch.setattr(
+        text_conditioner,
+        "tokenizers",
+        SimpleNamespace(Tokenizer=SimpleNamespace(from_file=lambda path: fake_tokenizer)),
+    )
+
+    tokenizer = JsonTokenizer(2, "tokenizer.json")
+    assert tokenizer.tokenizer is fake_tokenizer
+
+
 def test_build_tokenizer_picks_the_backend() -> None:
     assert isinstance(build_tokenizer(DEFAULT_TOKENIZER_N_BINS, JSON_PATH), JsonTokenizer)
     # A community model trained before this change keeps working.
