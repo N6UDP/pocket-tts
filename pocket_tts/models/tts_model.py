@@ -30,7 +30,11 @@ from pocket_tts.default_parameters import (
 )
 from pocket_tts.models.flow_lm import FlowLMModel
 from pocket_tts.models.mimi import build_mimi
-from pocket_tts.models.model_state import _import_model_state, _is_safetensors_source
+from pocket_tts.models.model_state import (
+    _import_legacy_audio_prompt,
+    _import_model_state,
+    _is_safetensors_source,
+)
 from pocket_tts.models.text_chunking import prepare_text_prompt, split_into_best_sentences
 from pocket_tts.modules.stateful_module import (
     ModelState,
@@ -1087,6 +1091,10 @@ class TTSModel(nn.Module):
             if isinstance(audio_conditioning, str):
                 audio_conditioning = download_if_necessary(audio_conditioning)
 
+            prompt = _import_legacy_audio_prompt(audio_conditioning, self.device)
+            if prompt is not None:
+                return self._state_from_audio_prompt(prompt)
+
             return _import_model_state(
                 audio_conditioning,
                 self.device,
@@ -1142,6 +1150,9 @@ class TTSModel(nn.Module):
         with display_execution_time("Encoding audio prompt"):
             prompt = self._encode_audio(audio_conditioning.unsqueeze(0).to(self.device))
 
+        return self._state_from_audio_prompt(prompt)
+
+    def _state_from_audio_prompt(self, prompt: torch.Tensor) -> ModelState:
         if self.flow_lm.insert_bos_before_voice:
             prompt = torch.cat([self.flow_lm.bos_before_voice, prompt], dim=1)
 
@@ -1153,7 +1164,6 @@ class TTSModel(nn.Module):
         logger.info(
             "Size of the model state for audio prompt: %d MB", size_of_dict(model_state) // 1e6
         )
-
         return model_state
 
     def _estimate_max_gen_len(self, token_count: int) -> int:

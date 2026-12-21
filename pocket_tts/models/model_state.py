@@ -29,6 +29,14 @@ def _is_safetensors_source(source: str | Path) -> bool:
     return source_text.endswith(".safetensors")
 
 
+def _import_legacy_audio_prompt(source: str | Path, device: torch.device) -> torch.Tensor | None:
+    """Read Pocket TTS 1.x's encoded audio prompt, if this is the legacy format."""
+    with safetensors.safe_open(source, framework="pt") as voice_file:
+        if voice_file.keys() != ["audio_prompt"]:
+            return None
+        return voice_file.get_tensor("audio_prompt").to(device)
+
+
 def _import_model_state(
     source: str | Path, device: torch.device, expected: dict[str, dict[str, torch.Tensor]]
 ) -> dict[str, dict[str, torch.Tensor]]:
