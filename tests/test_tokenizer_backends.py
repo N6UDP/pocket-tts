@@ -41,7 +41,7 @@ def test_json_matches_sentencepiece(text: str) -> None:
     assert js.decode(js.encode(text)) == sp.decode(sp.encode(text))
 
 
-def test_json_tokenizer_reads_vocab_size_without_tokenizer_api(
+def test_json_tokenizer_falls_back_when_native_api_is_broken(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     import json
@@ -51,16 +51,30 @@ def test_json_tokenizer_reads_vocab_size_without_tokenizer_api(
 
     tokenizer_path = tmp_path / "tokenizer.json"
     tokenizer_path.write_text(json.dumps({"model": {"vocab": {"a": 0, "b": 1}}}))
-    fake_tokenizer = SimpleNamespace()
+    broken_tokenizer = SimpleNamespace()
+    fallback_path = str(tokenizer_path).removesuffix(".json") + ".model"
+    fallback = SimpleNamespace(
+        encode=lambda text: [1], decode=lambda tokens: "fallback", serialize=lambda: ("sp", b"")
+    )
     monkeypatch.setattr(text_conditioner, "download_if_necessary", lambda path: path)
     monkeypatch.setattr(
         text_conditioner,
         "tokenizers",
-        SimpleNamespace(Tokenizer=SimpleNamespace(from_file=lambda path: fake_tokenizer)),
+        SimpleNamespace(Tokenizer=SimpleNamespace(from_file=lambda path: broken_tokenizer)),
     )
+    fallback_paths = []
 
-    tokenizer = JsonTokenizer(2, tokenizer_path)
-    assert tokenizer.tokenizer is fake_tokenizer
+    def build_fallback(nbins: int, path: str) -> SimpleNamespace:
+        fallback_paths.append((nbins, path))
+        return fallback
+
+    monkeypatch.setattr(text_conditioner, "SentencePieceTokenizer", build_fallback)
+
+    tokenizer = JsonTokenizer(2, str(tokenizer_path))
+    assert fallback_paths == [(2, fallback_path)]
+    assert tokenizer.encode("testing") == [1]
+    assert tokenizer.decode([1]) == "fallback"
+    assert tokenizer.serialize() == ("sp", b"")
 
 
 def test_build_tokenizer_picks_the_backend() -> None:

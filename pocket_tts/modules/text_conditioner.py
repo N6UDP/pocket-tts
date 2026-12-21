@@ -59,6 +59,15 @@ class JsonTokenizer:
         logger.info("Loading tokenizers json from %s", tokenizer_path)
         local_path = download_if_necessary(tokenizer_path)
         self.tokenizer = tokenizers.Tokenizer.from_file(str(local_path))
+        self._fallback: SentencePieceTokenizer | None = None
+        if not all(hasattr(self.tokenizer, name) for name in ("encode", "decode", "to_str")):
+            source, separator, revision = str(tokenizer_path).partition("@")
+            fallback_path = source.removesuffix(".json") + ".model"
+            if separator:
+                fallback_path += separator + revision
+            self._fallback = SentencePieceTokenizer(nbins, fallback_path)
+            return
+
         with open(local_path, encoding="utf-8") as tokenizer_file:
             vocab_size = len(json.load(tokenizer_file)["model"]["vocab"])
         assert nbins == vocab_size, (
@@ -66,12 +75,18 @@ class JsonTokenizer:
         )
 
     def encode(self, text: str) -> list[int]:
+        if self._fallback is not None:
+            return self._fallback.encode(text)
         return self.tokenizer.encode(text).ids
 
     def decode(self, tokens: list[int]) -> str:
+        if self._fallback is not None:
+            return self._fallback.decode(tokens)
         return self.tokenizer.decode(tokens)
 
     def serialize(self) -> tuple[str, bytes]:
+        if self._fallback is not None:
+            return self._fallback.serialize()
         return "tokenizers", self.tokenizer.to_str().encode()
 
     def __call__(self, text: str) -> torch.Tensor:
