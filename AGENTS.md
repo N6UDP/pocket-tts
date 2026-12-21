@@ -41,52 +41,6 @@ Pre-commit handles this automatically, but you can run manually:
 ### Building (No Build Step)
 This is a pure Python package with Rust extensions in `training/rust_exts/audio_ds/` for training-time audio processing. The main package does not require building.
 
-## Code Structure
-
-### Main Package (`pocket_tts/`)
-
-**Entry Points:**
-- `main.py`: CLI implementation with Typer (commands: `generate`, `serve`, and web interface)
-- `__init__.py`: Public API exports only `TTSModel`
-- `__main__.py`: Python module entry point
-- `default_parameters.py`: Default configuration values for generation parameters
-- `static/`: Web interface files (HTML for server UI)
-
-**Core Models (`models/`):**
-- `tts_model.py`: Main `TTSModel` class - orchestrates the entire TTS pipeline
-  - `load_model()`: Downloads weights from HuggingFace and initializes models
-  - `get_state_for_audio_prompt()`: Encodes audio prompt (voice) into model state
-  - `generate_audio_stream()`: Streaming generation that yields audio chunks
-  - Uses LRU cache for voice prompts to avoid reprocessing
-- `flow_lm.py`: `FlowLMModel` - transformer that generates latent audio codes from text
-
-**Modules (`modules/`):**
-- `transformer.py`: `StreamingTransformer` and `StreamingMultiheadAttention` with RoPE embeddings
-- `stateful_module.py`: Base class for streaming support (maintains KV cache and state)
-- `rope.py`: Rotary Position Embeddings
-- `mlp.py`: `SimpleMLPAdaLN` (AdaLN-conditioned MLP for flow prediction)
-- `conv.py`: Convolution utilities
-- `seanet.py`: SEANet encoder/decoder (copied from moshi)
-
-**Conditioners (`conditioners/`):**
-- `text.py`: `LUTConditioner` - SentencePiece tokenizer + embedding lookup table for text
-
-**Data (`data/`):**
-- `audio.py`: Audio I/O utilities (reading, writing WAV, streaming)
-- `audio_utils.py`: Audio processing (resampling, conversion)
-
-**Utils (`utils/`):**
-- `config.py`: Pydantic config models for FlowLM and Mimi
-- `utils.py`: HuggingFace downloads, timing utilities
-
-**Configuration (`config/`):**
-- `b6369a24.yaml`: Model configuration (transformer dims, layers, vocab size, etc.)
-
-### Testing (`tests/`)
-- `test_python_api.py`: Tests for public Python API
-- `test_cli_generate.py`: Tests for CLI generate command
-- `test_documentation_examples.py`: Ensures docs examples work
-
 ## Development Workflow
 
 ### Key Patterns
@@ -105,10 +59,21 @@ This is a pure Python package with Rust extensions in `training/rust_exts/audio_
 
 - **Thread Safety**: The code is NOT thread-safe. Server mode does not support concurrent requests.
 - **Batching**: Batch size is always 1. No batching support currently.
-- **Device**: Defaults to CPU. GPU does not provide speedup for this small model.
+- **Device**: Defaults to CPU. Whether GPU helps is hardware-dependent: on hardware with strong
+  single-thread CPU performance (e.g. Apple Silicon) we did not observe a speedup, but on a cloud
+  x86 VM with a Tesla T4, `.to("cuda")` measured ~2.6x speedup over CPU (RTF ~2.3-2.5x CPU vs.
+  ~6.28x GPU). There is no `device` argument on `TTSModel.load_model()` (the `generate` CLI has a
+  documented `--device`, though its own doc page's "no speedup" note predates this finding; `serve`
+  and Docker have none and are CPU-only). `generate_audio()` returns a tensor on the model's device,
+  so code moved to GPU must call `.detach().cpu().numpy()` instead of `.numpy()`. `quantize=True` is
+  CPU-only and raises `NotImplementedError` on CUDA; the optional `torchao` backend declares
+  `torch>=2.11`, which a fresh install satisfies, but installing it on top of an older pinned
+  `torch` (e.g. for GPU driver compatibility) can break `quantize=True` even on CPU. See README's
+  "Running on GPU" section for details.
 - **Torch Threads**: `torch.set_num_threads(1)` in `tts_model.py` for optimal CPU performance
 - **dtype**: Models use float32 by default (configurable in YAML)
-- **Beartype**: Runtime type checking is enabled via beartype claw in `__init__.py`
+- **Type checking**: `ty` checks the whole repo statically (`uv run ty check`, also run in CI).
+  There is no runtime type checking.
 
 ### Adding Features
 
