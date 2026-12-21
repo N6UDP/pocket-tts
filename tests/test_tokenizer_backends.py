@@ -41,14 +41,17 @@ def test_json_matches_sentencepiece(text: str) -> None:
     assert js.decode(js.encode(text)) == sp.decode(sp.encode(text))
 
 
-def test_json_tokenizer_reads_vocab_size_without_get_vocab_size(
-    monkeypatch: pytest.MonkeyPatch,
+def test_json_tokenizer_reads_vocab_size_without_tokenizer_api(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
+    import json
     from types import SimpleNamespace
 
     from pocket_tts.modules import text_conditioner
 
-    fake_tokenizer = SimpleNamespace(get_vocab=lambda: {str(index): index for index in range(2)})
+    tokenizer_path = tmp_path / "tokenizer.json"
+    tokenizer_path.write_text(json.dumps({"model": {"vocab": {"a": 0, "b": 1}}}))
+    fake_tokenizer = SimpleNamespace()
     monkeypatch.setattr(text_conditioner, "download_if_necessary", lambda path: path)
     monkeypatch.setattr(
         text_conditioner,
@@ -56,7 +59,7 @@ def test_json_tokenizer_reads_vocab_size_without_get_vocab_size(
         SimpleNamespace(Tokenizer=SimpleNamespace(from_file=lambda path: fake_tokenizer)),
     )
 
-    tokenizer = JsonTokenizer(2, "tokenizer.json")
+    tokenizer = JsonTokenizer(2, tokenizer_path)
     assert tokenizer.tokenizer is fake_tokenizer
 
 

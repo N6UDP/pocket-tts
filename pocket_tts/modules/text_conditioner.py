@@ -1,3 +1,4 @@
+import json
 import logging
 from collections.abc import Callable
 
@@ -58,7 +59,8 @@ class JsonTokenizer:
         logger.info("Loading tokenizers json from %s", tokenizer_path)
         local_path = download_if_necessary(tokenizer_path)
         self.tokenizer = tokenizers.Tokenizer.from_file(str(local_path))
-        vocab_size = len(self.tokenizer.get_vocab())
+        with open(local_path, encoding="utf-8") as tokenizer_file:
+            vocab_size = len(json.load(tokenizer_file)["model"]["vocab"])
         assert nbins == vocab_size, (
             f"tokenizer has vocab size={vocab_size} but nbins={nbins} was specified"
         )
