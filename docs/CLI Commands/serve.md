@@ -24,6 +24,8 @@ This starts a server on `http://localhost:8000` with the default voice model.
 - `--device DEVICE`: Device to use (default: `cpu`).
 - `--local-paths`: Allow existing local file paths in the `/tts` `voice_url` field. Enable this only in trusted environments.
 
+The `/tts` endpoint also accepts an optional `language` form field. When supplied, the server lazily loads and caches that model for the request, allowing different voices to use model-specific state without separate server processes.
+
 ## Examples
 
 ### Basic Server

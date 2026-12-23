@@ -61,7 +61,7 @@ def test_client_disconnect_stops_the_generation(monkeypatch: pytest.MonkeyPatch)
     voice_state = model.get_state_for_audio_prompt("alba")
     generation_steps = count_generation_steps(model, monkeypatch)
 
-    stream = pocket_tts.main.generate_data_with_state(TEXT, voice_state)
+    stream = pocket_tts.main.generate_data_with_state(model, TEXT, voice_state)
     next(stream)
     # This is what the server does with the response when the client disconnects.
     stream.close()

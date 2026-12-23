@@ -43,6 +43,10 @@ cli_app = typer.Typer(
 # ------------------------------------------------------
 
 tts_model: TTSModel | None = None
+tts_models: dict[str, TTSModel] = {}
+model_load_lock = threading.Lock()
+server_device = "cpu"
+server_quantize = False
 # State of the voice served when a request doesn't specify one. It is resolved once from the
 # `serve` options, so that requests never pay for the encoding of the default voice.
 default_voice_state: ModelState | None = None
@@ -65,10 +69,18 @@ web_app.add_middleware(
 )
 
 
-def _loaded_model() -> TTSModel:
-    if tts_model is None:
-        raise RuntimeError("no model loaded: `pocket-tts serve` loads it before serving requests")
-    return tts_model
+def _loaded_model(language: str | None = None) -> TTSModel:
+    if language is None:
+        if tts_model is None:
+            raise RuntimeError("no model loaded: `pocket-tts serve` loads it before serving requests")
+        return tts_model
+
+    with model_load_lock:
+        model = tts_models.get(language)
+        if model is None:
+            model = TTSModel.load_model(language=language, quantize=server_quantize).to(server_device)
+            tts_models[language] = model
+        return model
 
 
 @web_app.get("/", response_class=HTMLResponse)
@@ -90,6 +102,7 @@ async def health() -> dict[str, str]:
 
 def write_to_queue(
     queue: Queue[bytes | None],
+    model: TTSModel,
     text_to_generate: str,
     model_state: ModelState,
     stop: threading.Event,
@@ -110,7 +123,6 @@ def write_to_queue(
         def close(self):
             self.queue.put(None)
 
-    model = _loaded_model()
     audio_chunks = model.generate_audio_stream(
         model_state=model_state,
         text_to_generate=text_to_generate,
@@ -124,7 +136,10 @@ def write_to_queue(
 
 
 def generate_data_with_state(
-    text_to_generate: str, model_state: ModelState, teacher_force_previous_chunk: bool = False
+    model: TTSModel,
+    text_to_generate: str,
+    model_state: ModelState,
+    teacher_force_previous_chunk: bool = False,
 ) -> Generator[bytes, None, None]:
     queue: Queue[bytes | None] = Queue()
     stop = threading.Event()
@@ -132,7 +147,7 @@ def generate_data_with_state(
     # Run your function in a thread
     thread = threading.Thread(
         target=write_to_queue,
-        args=(queue, text_to_generate, model_state, stop, teacher_force_previous_chunk),
+        args=(queue, model, text_to_generate, model_state, stop, teacher_force_previous_chunk),
     )
     thread.start()
 
@@ -155,6 +170,7 @@ def text_to_speech(
     text: str = Form(...),
     voice_url: str | None = Form(None),
     voice_wav: UploadFile | None = File(None),
+    language: str | None = Form(None),
     teacher_force_previous_chunk: bool = Form(False),
 ) -> StreamingResponse:
     """
@@ -173,6 +189,8 @@ def text_to_speech(
     if voice_url is not None and voice_wav is not None:
         raise HTTPException(status_code=400, detail="Cannot provide both voice_url and voice_wav")
 
+    model = _loaded_model(language)
+
     # Use the appropriate model state
     if voice_url is not None:
         is_remote_voice = voice_url.startswith(
@@ -186,7 +204,7 @@ def text_to_speech(
                 else "voice_url must start with http://, https://, or hf://"
             )
             raise HTTPException(status_code=400, detail=detail)
-        model_state = _loaded_model()._cached_get_state_for_audio_prompt(voice_url)
+        model_state = model._cached_get_state_for_audio_prompt(voice_url)
         logger.warning(
             "Using voice from %s: %s", "local path" if not is_remote_voice else "URL", voice_url
         )
@@ -201,18 +219,16 @@ def text_to_speech(
 
         # Close the file before reading it back (required on Windows)
         try:
-            model_state = _loaded_model().get_state_for_audio_prompt(
-                Path(temp_file_path), truncate=True
-            )
+            model_state = model.get_state_for_audio_prompt(Path(temp_file_path), truncate=True)
         finally:
             os.unlink(temp_file_path)
-    elif default_voice_state is not None:
+    elif language is None and default_voice_state is not None:
         model_state = default_voice_state
     else:
         raise HTTPException(status_code=500, detail="The server has no default voice loaded.")
 
     return StreamingResponse(
-        generate_data_with_state(text, model_state, teacher_force_previous_chunk),
+        generate_data_with_state(model, text, model_state, teacher_force_previous_chunk),
         media_type="audio/wav",
         headers={
             "Content-Disposition": "attachment; filename=generated_speech.wav",
@@ -269,8 +285,12 @@ def serve(
         # Cuda graphs capturing does not play nice with multithreading.
         os.environ["NO_CUDA_GRAPH"] = "1"
 
-    global tts_model, default_voice_state, allow_local_paths
+    global tts_model, server_device, server_quantize, default_voice_state, allow_local_paths
+    server_device = device
+    server_quantize = quantize
     tts_model = TTSModel.load_model(language=language, config=config, quantize=quantize).to(device)
+    tts_models.clear()
+    tts_models[language or "default"] = tts_model
     if default_voice is None:
         default_voice = get_default_voice_for_language(language, config)
     # Resolved before serving: a voice that cannot be loaded fails at startup instead of on

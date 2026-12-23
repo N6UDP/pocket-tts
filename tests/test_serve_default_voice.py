@@ -127,6 +127,28 @@ def test_tts_endpoint_still_rejects_a_voice_url_that_is_not_a_voice(
     assert fake_model.states_used == []
 
 
+def test_tts_endpoint_uses_requested_language_model(monkeypatch: pytest.MonkeyPatch):
+    default_model = FakeTTSModel()
+    legacy_model = FakeTTSModel()
+    monkeypatch.setattr(main, "tts_model", default_model)
+    monkeypatch.setattr(main, "tts_models", {"english_2026-01": legacy_model})
+    monkeypatch.setattr(main, "default_voice_state", {"voice": "alba"})
+
+    response = TestClient(main.web_app).post(
+        "/tts",
+        data={
+            "text": "Hello world.",
+            "voice_url": "marius",
+            "language": "english_2026-01",
+        },
+    )
+
+    assert response.status_code == 200
+    assert default_model.voices_requested == []
+    assert legacy_model.voices_requested == ["marius"]
+    assert legacy_model.states_used == [{"voice": "marius"}]
+
+
 def test_tts_endpoint_accepts_existing_local_voice_when_enabled(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ):
