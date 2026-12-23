@@ -8,8 +8,9 @@ from pocket_tts import TTSModel, export_model_state
 from pocket_tts.modules.stateful_module import init_states
 
 
-def test_pocket_tts_v1_audio_prompt_is_migrated(tmp_path: Path):
-    model = TTSModel.load_model()
+@pytest.mark.parametrize("language", ["english_2026-01", "english"])
+def test_pocket_tts_v1_audio_prompt_is_migrated(tmp_path: Path, language: str):
+    model = TTSModel.load_model(language=language)
     prompt = torch.zeros(1, 2, model.flow_lm.dim, device=model.device)
     safetensors.torch.save_file({"audio_prompt": prompt.cpu()}, tmp_path / "v1.safetensors")
 
